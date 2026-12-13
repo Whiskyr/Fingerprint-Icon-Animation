@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XC_MethodReplacement;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
@@ -22,7 +23,6 @@ public class MainHook implements IXposedHookLoadPackage {
     private static final String TAG = "FpIconAnim";
     private static final String PKG = "com.samsung.android.biometrics.app.setting";
 
-    // Frames between the start of neighbouring lines, and the length of one line (60 fps).
     private static final int LINE_DELAY = 2;
     private static final int LINE_LENGTH = 30;
 
@@ -30,12 +30,29 @@ public class MainHook implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+        if ("android".equals(lpparam.packageName)) {
+            hookRootCheck(lpparam);
+            return;
+        }
         if (!PKG.equals(lpparam.packageName)) return;
         hookShowSensorIcon(lpparam);
         hookLottie(lpparam);
     }
 
-    // Always play the icon animation when the icon is shown.
+    // Samsung's secure storage refuses to work if StorageManagerService thinks the
+    // phone is rooted. Make that check always say "not rooted".
+    private static void hookRootCheck(XC_LoadPackage.LoadPackageParam lpparam) {
+        try {
+            XposedHelpers.findAndHookMethod(
+                    "com.android.server.StorageManagerService",
+                    lpparam.classLoader, "isRootedDevice",
+                    XC_MethodReplacement.returnConstant(Boolean.FALSE));
+            XposedBridge.log(TAG + ": isRootedDevice hook installed");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": isRootedDevice hook failed: " + t);
+        }
+    }
+
     private static void hookShowSensorIcon(XC_LoadPackage.LoadPackageParam lpparam) {
         try {
             XposedHelpers.findAndHookMethod(
@@ -53,7 +70,6 @@ public class MainHook implements IXposedHookLoadPackage {
         }
     }
 
-    // Replace the static lock screen icon with a "lines are drawn one by one" version.
     private static void hookLottie(XC_LoadPackage.LoadPackageParam lpparam) {
         try {
             Class<?> lav = XposedHelpers.findClass(
@@ -99,7 +115,6 @@ public class MainHook implements IXposedHookLoadPackage {
             JSONObject root = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
             JSONObject layer = root.getJSONArray("layers").getJSONObject(0);
 
-            // The original fades the whole icon in; keep it steady instead.
             JSONObject ks = layer.getJSONObject("ks");
             JSONObject o = ks.optJSONObject("o");
             if (o != null && o.optInt("a") == 1) {
